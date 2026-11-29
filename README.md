@@ -321,70 +321,7 @@ Login requests save the JWT tokens into collection variables automatically, so y
 
 RecipeHub uses 4 MongoDB collections: `users`, `recipes`, `comments` and `mealplans`. Ratings and reports are stored inside each recipe document. Meal plan entries are stored inside each meal plan document. They are shown as separate boxes below to make the relationships clear.
 
-```mermaid
-erDiagram
-    USER ||--o{ RECIPE : "writes"
-    USER ||--o{ COMMENT : "posts"
-    RECIPE ||--o{ COMMENT : "has"
-    USER }o--o{ RECIPE : "saves as favourite"
-    USER ||--o{ RATING : "gives"
-    RECIPE ||--o{ RATING : "receives"
-    USER ||--o{ REPORT : "files"
-    RECIPE ||--o{ REPORT : "receives"
-    USER ||--o| MEALPLAN : "owns"
-    MEALPLAN ||--o{ MEALPLAN_ENTRY : "contains"
-    RECIPE ||--o{ MEALPLAN_ENTRY : "is planned in"
-
-    USER {
-        ObjectId _id PK
-        string name
-        string email UK
-        string password "bcrypt hash"
-        string role "user or admin"
-        ObjectId[] favourites FK "saved recipes"
-    }
-    RECIPE {
-        ObjectId _id PK
-        string title
-        string description
-        string[] ingredients
-        string[] steps
-        string category
-        number prepTime
-        number cookTime
-        number servings
-        string imageUrl
-        ObjectId author FK "writer of the recipe"
-        boolean isSample "true for seed data"
-    }
-    COMMENT {
-        ObjectId _id PK
-        ObjectId recipe FK
-        ObjectId user FK
-        string text
-        date createdAt
-    }
-    RATING {
-        ObjectId user FK
-        number value "1 to 5, one per user per recipe"
-    }
-    REPORT {
-        ObjectId _id PK
-        ObjectId user FK
-        string reason
-        date createdAt
-    }
-    MEALPLAN {
-        ObjectId _id PK
-        ObjectId user FK, UK "one plan per user"
-    }
-    MEALPLAN_ENTRY {
-        ObjectId _id PK
-        string day "Monday to Sunday"
-        string mealType "Breakfast, Lunch or Dinner"
-        ObjectId recipe FK
-    }
-```
+![RecipeHub ER diagram](docs/er-diagram.png)
 
 **Relationships in simple words**
 
