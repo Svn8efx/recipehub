@@ -47,6 +47,7 @@ RecipeHub is a full-stack web application where users share recipes, save favour
 
 ```
 recipehub/
+├── postman/             RecipeHub.postman_collection.json (all API requests)
 ├── backend/
 │   ├── config/          db.js (MongoDB connection), constants.js (categories, days, meal types)
 │   ├── controllers/     the logic for each route (auth, recipes, favourites, meal plan, admin, user)
@@ -161,31 +162,243 @@ npm run dev
 
 Open **http://localhost:5173** in your browser.
 
-## API overview
+## API documentation
+
+**Base URL:** `https://recipehub-api-xqzc.onrender.com/api` (local: `http://localhost:5000/api`)
+
+**Authentication:** routes marked *User* or *Admin* need a JWT token in the request header:
+
+```
+Authorization: Bearer <token>
+```
+
+The token is returned by the register and login routes and is valid for 7 days.
+
+**Errors:** every error returns JSON with a message and a matching HTTP status.
+
+```json
+{ "message": "Incorrect email or password" }
+```
+
+| Status | Meaning |
+| --- | --- |
+| 400 | Invalid input (validation failed) |
+| 401 | Not logged in, wrong password or expired token |
+| 403 | Logged in but not allowed (not the author, or not an admin) |
+| 404 | Recipe, comment or route not found |
+| 500 | Server error |
+
+### Auth
+
+| Method | Route | Access | Request body | Success response |
+| --- | --- | --- | --- | --- |
+| POST | `/auth/register` | Public | `{ name, email, password }` (password at least 6 characters) | `201` `{ token, user }` |
+| POST | `/auth/login` | Public | `{ email, password }` | `200` `{ token, user }` |
+| GET | `/auth/me` | User | none | `200` `{ user }` |
+| GET | `/users/profile` | User | none | `200` `{ user, recipes }` (the user's own recipes) |
+
+Example login response:
+
+```json
+{
+  "token": "eyJhbGciOi...",
+  "user": { "_id": "6740...", "name": "Demo User", "email": "demo@recipehub.com", "role": "user", "favourites": [] }
+}
+```
+
+### Recipes
+
+| Method | Route | Access | Request | Success response |
+| --- | --- | --- | --- | --- |
+| GET | `/recipes` | Public | Query: `search` (name), `ingredient`, `category`, `page` (default 1), `limit` (default 8, max 24) | `200` `{ recipes, page, totalPages, total }` |
+| GET | `/recipes/options` | Public | none | `200` `{ recipes: [{ _id, title }] }` |
+| GET | `/recipes/:id` | Public | none (send a token to also get `myRating`) | `200` `{ recipe }` |
+| POST | `/recipes` | User | recipe body (below) | `201` `{ recipe }` |
+| PUT | `/recipes/:id` | Author only | recipe body | `200` `{ recipe }` |
+| DELETE | `/recipes/:id` | Author or admin | none | `200` `{ message }` |
+
+Recipe body:
+
+```json
+{
+  "title": "Dal Tadka",
+  "description": "Yellow lentils with a garlic tadka.",
+  "ingredients": ["1 cup toor dal", "2 cups water", "Salt to taste"],
+  "steps": ["Boil the dal.", "Add the tadka and serve."],
+  "category": "Dinner",
+  "prepTime": 5,
+  "cookTime": 25,
+  "servings": 2,
+  "imageUrl": "https://example.com/dal.jpg"
+}
+```
+
+Allowed categories: `Breakfast`, `Lunch`, `Dinner`, `Snack`, `Soup`, `Salad`, `Dessert`. `imageUrl` is optional.
+
+Recipes returned by the API also contain `author: { _id, name }`, `averageRating` and `ratingCount`. These are calculated with a MongoDB aggregation (`$avg`, `$size`, `$lookup`).
+
+Example list response (shortened):
+
+```json
+{
+  "recipes": [
+    {
+      "_id": "6740...", "title": "Fluffy Pancakes", "category": "Breakfast",
+      "prepTime": 10, "cookTime": 15, "servings": 4, "imageUrl": "https://...",
+      "author": { "_id": "6740...", "name": "RecipeHub Sample Kitchen" },
+      "averageRating": 4.5, "ratingCount": 2
+    }
+  ],
+  "page": 1, "totalPages": 2, "total": 10
+}
+```
+
+### Ratings, comments and reports
+
+| Method | Route | Access | Request body | Success response |
+| --- | --- | --- | --- | --- |
+| POST | `/recipes/:id/rate` | User | `{ value }` (whole number 1 to 5) | `200` `{ averageRating, ratingCount, myRating }` |
+| GET | `/recipes/:id/comments` | Public | none | `200` `{ comments }` (each has `user.name`, `text`, `createdAt`) |
+| POST | `/recipes/:id/comments` | User | `{ text }` (up to 500 characters) | `201` `{ comment }` |
+| DELETE | `/recipes/:id/comments/:commentId` | Commenter or admin | none | `200` `{ message }` |
+| POST | `/recipes/:id/report` | User | `{ reason }` (up to 300 characters) | `201` `{ message }` |
+
+A user has only one rating per recipe. Rating again updates the old rating. A user cannot report their own recipe, and can report a recipe only once.
+
+### Favourites
+
+| Method | Route | Access | Success response |
+| --- | --- | --- | --- |
+| GET | `/favourites` | User | `200` `{ recipes }` |
+| POST | `/favourites/:recipeId` | User | `200` `{ favourites }` (array of recipe ids) |
+| DELETE | `/favourites/:recipeId` | User | `200` `{ favourites }` |
+
+### Weekly meal planner
+
+| Method | Route | Access | Request body | Success response |
+| --- | --- | --- | --- | --- |
+| GET | `/mealplan` | User | none | `200` `{ entries }` |
+| PUT | `/mealplan` | User | `{ day, mealType, recipeId }` | `200` `{ entries }` |
+| DELETE | `/mealplan/:day/:mealType` | User | none | `200` `{ entries }` |
+
+`day` is `Monday` to `Sunday`. `mealType` is `Breakfast`, `Lunch` or `Dinner`. Setting a day and meal that is already planned replaces the old recipe. Each entry looks like:
+
+```json
+{ "_id": "6740...", "day": "Monday", "mealType": "Lunch",
+  "recipe": { "_id": "6740...", "title": "Chana Masala", "imageUrl": "https://...", "category": "Lunch", "cookTime": 30 } }
+```
+
+### Admin (admin role only, other users get 403)
+
+| Method | Route | Purpose | Success response |
+| --- | --- | --- | --- |
+| GET | `/admin/reports` | List recipes that have reports, with the reasons | `200` `{ recipes }` |
+| DELETE | `/admin/reports/:recipeId` | Dismiss: keep the recipe, clear its reports | `200` `{ message }` |
+| DELETE | `/admin/recipes/:recipeId` | Remove the reported recipe (also removes its comments, favourites and meal plan entries) | `200` `{ message }` |
+
+### Other
 
 | Method | Route | Access | Purpose |
 | --- | --- | --- | --- |
-| POST | `/api/auth/register` | public | Create account |
-| POST | `/api/auth/login` | public | Log in, returns JWT |
-| GET | `/api/auth/me` | user | Current user |
-| GET | `/api/users/profile` | user | Profile and my recipes |
-| GET | `/api/recipes` | public | List with `search`, `ingredient`, `category`, `page`, `limit` |
-| GET | `/api/recipes/options` | public | Recipe ids and titles (meal planner dropdowns) |
-| GET | `/api/recipes/:id` | public | One recipe (includes your rating if logged in) |
-| POST | `/api/recipes` | user | Create |
-| PUT | `/api/recipes/:id` | author | Edit |
-| DELETE | `/api/recipes/:id` | author or admin | Delete |
-| POST | `/api/recipes/:id/rate` | user | Add or update rating (1 to 5) |
-| GET / POST | `/api/recipes/:id/comments` | public / user | List / add comments |
-| DELETE | `/api/recipes/:id/comments/:commentId` | author or admin | Delete a comment |
-| POST | `/api/recipes/:id/report` | user | Report a recipe |
-| GET | `/api/favourites` | user | My favourites |
-| POST / DELETE | `/api/favourites/:recipeId` | user | Add / remove favourite |
-| GET / PUT | `/api/mealplan` | user | View / set a meal |
-| DELETE | `/api/mealplan/:day/:mealType` | user | Remove a meal |
-| GET | `/api/admin/reports` | admin | Reported recipes |
-| DELETE | `/api/admin/reports/:recipeId` | admin | Dismiss reports |
-| DELETE | `/api/admin/recipes/:recipeId` | admin | Remove a recipe |
+| GET | `/health` | Public | Returns `{ "status": "ok" }` to check the server is running |
+
+## Postman collection
+
+The file `postman/RecipeHub.postman_collection.json` contains all 28 API requests, grouped by feature, with saved test checks.
+
+1. Open Postman and click **Import**.
+2. Choose `postman/RecipeHub.postman_collection.json`.
+3. Open the collection, then its **Variables** tab. The `baseUrl` is already set to the Render link. For a local server, change it to `http://localhost:5000/api`.
+4. Click **Run** (Collection Runner) and run the whole collection. Or send the requests one by one from top to bottom.
+
+Login requests save the JWT tokens into collection variables automatically, so you do not have to copy any token. The collection creates its own test recipes and deletes them at the end, so the sample data is not changed. Run `npm run seed` first on a new database, because the collection logs in with the demo and admin accounts. If the Render server is asleep, open the health check link first.
+
+## Database design (ER diagram)
+
+RecipeHub uses 4 MongoDB collections: `users`, `recipes`, `comments` and `mealplans`. Ratings and reports are stored inside each recipe document. Meal plan entries are stored inside each meal plan document. They are shown as separate boxes below to make the relationships clear.
+
+```mermaid
+erDiagram
+    USER ||--o{ RECIPE : "writes"
+    USER ||--o{ COMMENT : "posts"
+    RECIPE ||--o{ COMMENT : "has"
+    USER }o--o{ RECIPE : "saves as favourite"
+    USER ||--o{ RATING : "gives"
+    RECIPE ||--o{ RATING : "receives"
+    USER ||--o{ REPORT : "files"
+    RECIPE ||--o{ REPORT : "receives"
+    USER ||--o| MEALPLAN : "owns"
+    MEALPLAN ||--o{ MEALPLAN_ENTRY : "contains"
+    RECIPE ||--o{ MEALPLAN_ENTRY : "is planned in"
+
+    USER {
+        ObjectId _id PK
+        string name
+        string email UK
+        string password "bcrypt hash"
+        string role "user or admin"
+        ObjectId[] favourites FK "saved recipes"
+    }
+    RECIPE {
+        ObjectId _id PK
+        string title
+        string description
+        string[] ingredients
+        string[] steps
+        string category
+        number prepTime
+        number cookTime
+        number servings
+        string imageUrl
+        ObjectId author FK "writer of the recipe"
+        boolean isSample "true for seed data"
+    }
+    COMMENT {
+        ObjectId _id PK
+        ObjectId recipe FK
+        ObjectId user FK
+        string text
+        date createdAt
+    }
+    RATING {
+        ObjectId user FK
+        number value "1 to 5, one per user per recipe"
+    }
+    REPORT {
+        ObjectId _id PK
+        ObjectId user FK
+        string reason
+        date createdAt
+    }
+    MEALPLAN {
+        ObjectId _id PK
+        ObjectId user FK, UK "one plan per user"
+    }
+    MEALPLAN_ENTRY {
+        ObjectId _id PK
+        string day "Monday to Sunday"
+        string mealType "Breakfast, Lunch or Dinner"
+        ObjectId recipe FK
+    }
+```
+
+**Relationships in simple words**
+
+- One user can write many recipes. Each recipe has one author.
+- One user can post many comments. One recipe can have many comments.
+- Users and recipes are linked many-to-many through favourites.
+- A rating belongs to one user and one recipe. A user can rate a recipe only once.
+- A report belongs to one user and one recipe. A user can report a recipe only once.
+- Each user has at most one meal plan. A meal plan has many entries, and each entry points to one recipe.
+
+**Schema summary**
+
+| Collection | Fields |
+| --- | --- |
+| `users` | name, email (unique), password (hashed), role, favourites, createdAt, updatedAt |
+| `recipes` | title, description, ingredients, steps, category, prepTime, cookTime, servings, imageUrl, author, ratings, reports, isSample, createdAt, updatedAt |
+| `comments` | recipe, user, text, createdAt, updatedAt |
+| `mealplans` | user (unique), entries (day, mealType, recipe) |
 
 ## Deployment
 
