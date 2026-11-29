@@ -313,6 +313,10 @@ The file `postman/RecipeHub.postman_collection.json` contains all 28 API request
 
 Login requests save the JWT tokens into collection variables automatically, so you do not have to copy any token. The collection creates its own test recipes and deletes them at the end, so the sample data is not changed. Run `npm run seed` first on a new database, because the collection logs in with the demo and admin accounts. If the Render server is asleep, open the health check link first.
 
+**Collection run against the deployed API (28 requests, all tests passed):**
+
+![Postman collection run](postman/collection_screenshot.png)
+
 ## Database design (ER diagram)
 
 RecipeHub uses 4 MongoDB collections: `users`, `recipes`, `comments` and `mealplans`. Ratings and reports are stored inside each recipe document. Meal plan entries are stored inside each meal plan document. They are shown as separate boxes below to make the relationships clear.
