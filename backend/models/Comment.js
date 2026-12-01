@@ -9,4 +9,7 @@ const commentSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// Comments are always loaded per recipe, newest first
+commentSchema.index({ recipe: 1, createdAt: -1 });
+
 module.exports = mongoose.model("Comment", commentSchema);

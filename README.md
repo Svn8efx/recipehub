@@ -27,7 +27,7 @@ RecipeHub is a full-stack web application where users share recipes, save favour
 
 ## Features
 
-- **Accounts:** register, log in, log out. Passwords are hashed with bcrypt and sessions use JWT. Protected pages redirect to login.
+- **Accounts:** register, log in, log out. Passwords are hashed with bcrypt. Sessions use JWT with a short-lived access token and a rotating refresh token, so users stay logged in without re-entering their password. Protected pages redirect to login.
 - **Profile:** shows your name, email and the recipes you have submitted (with Edit and Delete buttons).
 - **Recipes (CRUD):** create, view, edit and delete recipes. Each recipe has a name, description, ingredients, steps, category, prep time, cooking time, servings and an image URL. You can only edit your own recipes.
 - **Search, filter and pagination:** search by recipe name, search by ingredient, filter by category. Pagination is done on the backend (8 recipes per page).
@@ -109,6 +109,8 @@ Open `.env` and set your values.
 | `MONGO_URI` | MongoDB connection string. Local: `mongodb://127.0.0.1:27017/recipehub` |
 | `JWT_SECRET` | A long random string used to sign login tokens. Choose your own and keep it private. |
 | `CLIENT_URL` | Address of the frontend, used for CORS. Default `http://localhost:5173`. |
+| `JWT_REFRESH_SECRET` | Optional. Separate secret for refresh tokens. If left out, one is derived from `JWT_SECRET`. |
+| `ACCESS_TOKEN_EXPIRES` | Optional. How long an access token lasts. Default `15m`. |
 
 The `.env` file is ignored by git so your secrets are not uploaded.
 
@@ -172,7 +174,12 @@ Open **http://localhost:5173** in your browser.
 Authorization: Bearer <token>
 ```
 
-The token is returned by the register and login routes and is valid for 7 days.
+Login and register return two tokens:
+
+- **Access token** (`token`): valid for 15 minutes. Sent with every request.
+- **Refresh token** (`refreshToken`): valid for 7 days. Only used with `/auth/refresh` to get a new access token. Each refresh token can be used once (token rotation), and the server stores only a hash of it.
+
+When an access token expires, the API returns `401`. The frontend then calls `/auth/refresh` automatically and repeats the request, so the user does not notice.
 
 **Errors:** every error returns JSON with a message and a matching HTTP status.
 
@@ -192,8 +199,10 @@ The token is returned by the register and login routes and is valid for 7 days.
 
 | Method | Route | Access | Request body | Success response |
 | --- | --- | --- | --- | --- |
-| POST | `/auth/register` | Public | `{ name, email, password }` (password at least 6 characters) | `201` `{ token, user }` |
-| POST | `/auth/login` | Public | `{ email, password }` | `200` `{ token, user }` |
+| POST | `/auth/register` | Public | `{ name, email, password }` (password at least 6 characters) | `201` `{ token, refreshToken, user }` |
+| POST | `/auth/login` | Public | `{ email, password }` | `200` `{ token, refreshToken, user }` |
+| POST | `/auth/refresh` | Public | `{ refreshToken }` | `200` `{ token, refreshToken }` (the old refresh token stops working) |
+| POST | `/auth/logout` | Public | `{ refreshToken }` | `200` `{ message }` (the refresh token is revoked) |
 | GET | `/auth/me` | User | none | `200` `{ user }` |
 | GET | `/users/profile` | User | none | `200` `{ user, recipes }` (the user's own recipes) |
 
@@ -202,6 +211,7 @@ Example login response:
 ```json
 {
   "token": "eyJhbGciOi...",
+  "refreshToken": "eyJhbGciOi...",
   "user": { "_id": "6740...", "name": "Demo User", "email": "demo@recipehub.com", "role": "user", "favourites": [] }
 }
 ```
@@ -304,7 +314,7 @@ A user has only one rating per recipe. Rating again updates the old rating. A us
 
 ## Postman collection
 
-The file `postman/RecipeHub.postman_collection.json` contains all 28 API requests, grouped by feature, with saved test checks.
+The file `postman/RecipeHub.postman_collection.json` contains all 30 API requests, grouped by feature, with saved test checks.
 
 1. Open Postman and click **Import**.
 2. Choose `postman/RecipeHub.postman_collection.json`.
@@ -313,7 +323,7 @@ The file `postman/RecipeHub.postman_collection.json` contains all 28 API request
 
 Login requests save the JWT tokens into collection variables automatically, so you do not have to copy any token. The collection creates its own test recipes and deletes them at the end, so the sample data is not changed. Run `npm run seed` first on a new database, because the collection logs in with the demo and admin accounts. If the Render server is asleep, open the health check link first.
 
-**Collection run against the deployed API (28 requests, all tests passed):**
+**Collection run against the deployed API (all requests and tests passed):**
 
 ![Postman collection run](postman/collection_screenshot.png)
 
@@ -336,10 +346,25 @@ RecipeHub uses 4 MongoDB collections: `users`, `recipes`, `comments` and `mealpl
 
 | Collection | Fields |
 | --- | --- |
-| `users` | name, email (unique), password (hashed), role, favourites, createdAt, updatedAt |
+| `users` | name, email (unique), password (hashed), role, favourites, refreshTokens (hashed), createdAt, updatedAt |
 | `recipes` | title, description, ingredients, steps, category, prepTime, cookTime, servings, imageUrl, author, ratings, reports, isSample, createdAt, updatedAt |
 | `comments` | recipe, user, text, createdAt, updatedAt |
 | `mealplans` | user (unique), entries (day, mealType, recipe) |
+
+### Indexes
+
+Indexes make the most common queries fast. Mongoose creates them automatically when the server starts.
+
+| Collection | Index | Used for |
+| --- | --- | --- |
+| `users` | `email` (unique) | Login and preventing duplicate accounts |
+| `recipes` | `category` + `createdAt` (descending) | Category filter, newest recipes first |
+| `recipes` | `author` + `createdAt` (descending) | "My recipes" on the profile page |
+| `recipes` | `title` | Searching by recipe name |
+| `comments` | `recipe` + `createdAt` (descending) | Loading a recipe's comments, newest first |
+| `mealplans` | `user` (unique) | One meal plan per user, fast lookup |
+
+Other database features used: schema validation in the Mongoose models, references between collections (`author`, `user`, `recipe`), and aggregation pipelines (`$match`, `$sort`, `$skip`, `$limit`, `$addFields`, `$lookup`) for ratings and pagination.
 
 ## Deployment
 
@@ -372,7 +397,8 @@ To load the sample data into the Atlas database, put the Atlas string in `backen
 ## Notes for the viva
 
 - **Password security:** `authController.js` hashes passwords with `bcrypt.hash` before saving, and checks them with `bcrypt.compare` at login. The `password` field has `select: false` so it is never returned by queries.
-- **JWT flow:** login returns a token. The frontend saves it in `localStorage`, and `services/api.js` sends it in the `Authorization: Bearer` header. `middleware/auth.js` verifies it and sets `req.user`.
+- **JWT flow:** login returns an access token (15 minutes) and a refresh token (7 days). The frontend saves both in `localStorage`, and `services/api.js` sends the access token in the `Authorization: Bearer` header. If the API answers `401`, `api.js` calls `/auth/refresh` once, saves the new tokens and repeats the request. If several requests fail together, only one refresh is sent. `middleware/auth.js` verifies it and sets `req.user`.
+- **Refresh token security:** refresh tokens are rotated (each one works only once) and only their SHA-256 hash is stored in the `users` collection. Logout deletes the hash, so a copied refresh token cannot be used afterwards.
 - **Roles:** `adminOnly` middleware checks `req.user.role`. New accounts are always `user`. Only the seed script creates an admin. The frontend also hides admin links, but the real protection is on the backend.
 - **Aggregation:** `utils/recipeStages.js` uses `$addFields` with `$avg` and `$size` to calculate average rating and rating count, and `$lookup` to attach the author name.
 - **One rating per user:** ratings are stored inside the recipe. `rateRecipe` looks for an existing rating by that user and updates it instead of adding another.

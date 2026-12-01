@@ -9,18 +9,29 @@ export function AuthProvider({ children }) {
 
   // On page load, if a token is saved, ask the backend who it belongs to
   useEffect(() => {
-    if (!localStorage.getItem("token")) {
+    if (!localStorage.getItem("token") && !localStorage.getItem("refreshToken")) {
       setLoading(false);
       return;
     }
     api("/auth/me")
       .then((data) => setUser(data.user))
-      .catch(() => localStorage.removeItem("token"))
+      .catch(() => {
+        localStorage.removeItem("token");
+        localStorage.removeItem("refreshToken");
+      })
       .finally(() => setLoading(false));
+  }, []);
+
+  // If the refresh token stops working, api.js sends this event and we log the user out
+  useEffect(() => {
+    const handleExpired = () => setUser(null);
+    window.addEventListener("session-expired", handleExpired);
+    return () => window.removeEventListener("session-expired", handleExpired);
   }, []);
 
   const saveLogin = (data) => {
     localStorage.setItem("token", data.token);
+    localStorage.setItem("refreshToken", data.refreshToken);
     setUser(data.user);
   };
 
@@ -33,7 +44,11 @@ export function AuthProvider({ children }) {
   };
 
   const logout = () => {
+    // Tell the server to forget the refresh token (we do not wait for the answer)
+    const refreshToken = localStorage.getItem("refreshToken");
+    if (refreshToken) api("/auth/logout", { method: "POST", body: { refreshToken } }).catch(() => {});
     localStorage.removeItem("token");
+    localStorage.removeItem("refreshToken");
     setUser(null);
   };
 

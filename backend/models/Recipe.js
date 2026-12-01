@@ -35,4 +35,9 @@ const recipeSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// Indexes make the common queries fast
+recipeSchema.index({ category: 1, createdAt: -1 }); // category filter + newest first
+recipeSchema.index({ author: 1, createdAt: -1 }); // "my recipes" on the profile page
+recipeSchema.index({ title: 1 }); // search by recipe name
+
 module.exports = mongoose.model("Recipe", recipeSchema);
