@@ -40,7 +40,7 @@ RecipeHub is a full-stack web application where users share recipes, save favour
 
 | Part | Technology |
 | --- | --- |
-| Backend | Node.js, Express.js, MongoDB, Mongoose, dotenv, bcrypt, jsonwebtoken (plus `cors`) |
+| Backend | Node.js, Express.js, MongoDB, Mongoose, dotenv, bcrypt, jsonwebtoken (plus `cors`, `helmet`, `express-rate-limit`) |
 | Frontend | React (built with Vite), React Router DOM, Fetch API, Context API |
 
 ## Project structure
@@ -193,6 +193,7 @@ When an access token expires, the API returns `401`. The frontend then calls `/a
 | 401 | Not logged in, wrong password or expired token |
 | 403 | Logged in but not allowed (not the author, or not an admin) |
 | 404 | Recipe, comment or route not found |
+| 429 | Too many login, register or refresh attempts. Wait and try again |
 | 500 | Server error |
 
 ### Auth
@@ -399,6 +400,7 @@ To load the sample data into the Atlas database, put the Atlas string in `backen
 - **Password security:** `authController.js` hashes passwords with `bcrypt.hash` before saving, and checks them with `bcrypt.compare` at login. The `password` field has `select: false` so it is never returned by queries.
 - **JWT flow:** login returns an access token (15 minutes) and a refresh token (7 days). The frontend saves both in `localStorage`, and `services/api.js` sends the access token in the `Authorization: Bearer` header. If the API answers `401`, `api.js` calls `/auth/refresh` once, saves the new tokens and repeats the request. If several requests fail together, only one refresh is sent. `middleware/auth.js` verifies it and sets `req.user`.
 - **Refresh token security:** refresh tokens are rotated (each one works only once) and only their SHA-256 hash is stored in the `users` collection. Logout deletes the hash, so a copied refresh token cannot be used afterwards.
+- **Rate limiting and security headers:** `middleware/rateLimit.js` uses `express-rate-limit` to allow only 10 failed login or register attempts per IP every 15 minutes (successful logins are not counted), which stops password guessing. `/auth/refresh` has a looser limit of 30 per 15 minutes. `helmet` in `server.js` adds security headers to every response. `trust proxy` is set so the limiter sees each visitor's real IP behind Render's proxy.
 - **Roles:** `adminOnly` middleware checks `req.user.role`. New accounts are always `user`. Only the seed script creates an admin. The frontend also hides admin links, but the real protection is on the backend.
 - **Aggregation:** `utils/recipeStages.js` uses `$addFields` with `$avg` and `$size` to calculate average rating and rating count, and `$lookup` to attach the author name.
 - **One rating per user:** ratings are stored inside the recipe. `rateRecipe` looks for an existing rating by that user and updates it instead of adding another.

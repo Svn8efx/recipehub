@@ -1,6 +1,7 @@
 require("dotenv").config();
 const express = require("express");
 const cors = require("cors");
+const helmet = require("helmet");
 const connectDB = require("./config/db");
 const { notFound, errorHandler } = require("./middleware/errorHandler");
 
@@ -12,6 +13,12 @@ if (!process.env.MONGO_URI || !process.env.JWT_SECRET) {
 connectDB();
 
 const app = express();
+// Render sits in front of the app as a proxy. This lets Express read the visitor's real IP,
+// which the rate limiter needs (otherwise every visitor would look like the same IP).
+app.set("trust proxy", 1);
+// helmet adds security headers to every response (e.g. stops the API being framed or MIME-sniffed).
+// "cross-origin" lets the Vercel frontend, which is on a different domain, read the responses.
+app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
 app.use(cors({ origin: process.env.CLIENT_URL || "http://localhost:5173" }));
 app.use(express.json());
 
